@@ -33,7 +33,7 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-import httpx
+import httpx2          # SDK 2.x 의 streamable_http_client 는 httpx2.AsyncClient 만 받는다
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
@@ -77,7 +77,7 @@ def _hits(res) -> tuple[list[dict], dict]:
     agent_search 면 refused 와 좌석의 레코드 수(scope)를 덧붙인다 — 좌석이 크면 범위 의미검색이 HNSW 색인을 타고
     범위 밖 후보를 걸러 내며 히트를 잃으므로(2026-10-16 EXPLAIN 실측) 좌석 크기로 나눠 본다.
     """
-    sc = res.structuredContent
+    sc = res.structured_content
     if not isinstance(sc, dict):
         items = [json.loads(c.text) for c in res.content if getattr(c, "type", "") == "text"]
         sc = items[0] if len(items) == 1 and isinstance(items[0], dict) and "hits" in items[0] else {"result": items}
@@ -116,8 +116,8 @@ async def run(args: argparse.Namespace) -> int:
 
     t0 = time.monotonic()
     async with (
-        httpx.AsyncClient(trust_env=False, timeout=httpx.Timeout(args.timeout)) as hc,
-        streamable_http_client(args.mcp_url, http_client=hc) as (rd, wr, _),
+        httpx2.AsyncClient(trust_env=False, timeout=httpx2.Timeout(args.timeout)) as hc,
+        streamable_http_client(args.mcp_url, http_client=hc) as (rd, wr),
         ClientSession(rd, wr) as session,
     ):
         await session.initialize()
@@ -129,7 +129,7 @@ async def run(args: argparse.Namespace) -> int:
                 try:
                     res = await session.call_tool(tool, build(q))
                     row["ms"] = round((time.perf_counter() - t) * 1000, 1)
-                    if res.isError:
+                    if res.is_error:
                         txt = " ".join(getattr(c, "text", "") for c in res.content)
                         row["error"] = txt.strip()[:300] or "isError"
                     else:

@@ -1,6 +1,6 @@
 """MCP (Model Context Protocol) HTTP server for AI Data Hub.
 
-FastMCP 인스턴스를 만들어 tools + resources 를 등록하고, 그 streamable
+SDK 2.x MCPServer 인스턴스를 만들어 tools + resources 를 등록하고, 그 streamable
 HTTP app 을 ``main.py`` 가 ``/mcp`` 로 mount 한다.
 
 Tool 목록:
@@ -31,14 +31,18 @@ Tool 목록:
 from __future__ import annotations
 
 import asyncio
+import functools
+import inspect
 import os
 from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from pydantic import Field
+from sqlalchemy.exc import TimeoutError as _PoolTimeoutError
 
 from .config import settings
 from .db.base import SessionLocal
@@ -55,13 +59,12 @@ OntoMode = Literal["off", "shadow", "rank"]
 
 # 읽기 · 쓰기 표지(HWAXPortal docs/mcp-modernize 공통 계약 C6) — 판정 근거는 도구마다
 # 코드에서 확인했다.
-# ⚠ SDK 1.x 의 ToolAnnotations 는 카멜 이름(readOnlyHint …)만 칸으로 받는다. 스네이크
-#   이름(read_only_hint=)을 주면 모르는 칸으로 붙어 클라이언트에는 표지가 하나도 안 간다
-#   — 시험이 직렬화한 꼴의 readOnlyHint 를 본다.
+# SDK 2.x 의 칸 이름은 스네이크(read_only_hint …)이고 전송 줄에는 카멜(readOnlyHint …)로 나간다.
+# ⚠ 2.x 객체의 카멜 속성(t.annotations.readOnlyHint)은 없다 — 시험은 전송 줄의 열쇠를 본다.
 def _hints(*, read_only: bool, destructive: bool = False, idempotent: bool = True,
            open_world: bool = False) -> ToolAnnotations:
-    return ToolAnnotations(readOnlyHint=read_only, destructiveHint=destructive,
-                           idempotentHint=idempotent, openWorldHint=open_world)
+    return ToolAnnotations(read_only_hint=read_only, destructive_hint=destructive,
+                           idempotent_hint=idempotent, open_world_hint=open_world)
 
 
 # 읽기 — 레코드 · 전문가 · 분류를 바꾸지 않는다. api_key 를 받는 도구의 인증이 키의 마지막
@@ -110,15 +113,50 @@ get_agent_session() 이 반환하는 ``system_prompt`` 는 그 시점부터 이 
 _BASE_URL = os.environ.get("MCP_BASE_URL", os.environ.get("HOST_URL", "http://localhost:8001"))
 
 
-mcp = FastMCP(
-    name="aidatahub",
-    instructions=_INSTRUCTIONS,
-    stateless_http=True,
-    streamable_http_path="/",
-    transport_security=TransportSecuritySettings(
-        enable_dns_rebinding_protection=False,
-    ),
-)
+# SDK 2.x 는 ToolError 가 아닌 예외의 글을 부른 쪽에 보이지 않는다(「Error executing tool
+# <이름>」 만 · 까닭은 서버 기록). 1.x 는 모든 예외의 글을 실었다. 부른 쪽이 읽고 고치거나
+# 판정하는 것만 글을 살린다(공통 계약 P3) — 인자 · 대상이 틀렸다(ValueError — agent not found ·
+# record not found · as_of 꼴 · 스크립트의 missing required arg)와 한도 손잡이 이름(TimeoutError —
+# AIDH_SEARCH_STATEMENT_TIMEOUT_S · AIDH_DB_CONNECT_TIMEOUT_S, 풀 대기의 SQLAlchemy TimeoutError).
+# 글은 1.x 와 같다(「Error executing tool <이름>: <글>」). 그 밖(SQL 오류 등)은 2.x 대로 가린다.
+_SURFACED_ERRORS = (ValueError, TimeoutError, _PoolTimeoutError)
+
+
+def _surface_reasons(fn):
+    """도구 함수를 감싸 _SURFACED_ERRORS 를 ToolError 로 바꾼다.
+
+    시그니처 · 설명은 원래 함수의 것(wraps).
+    """
+    if inspect.iscoroutinefunction(fn):
+        @functools.wraps(fn)
+        async def tool(*args, **kwargs):
+            try:
+                return await fn(*args, **kwargs)
+            except _SURFACED_ERRORS as exc:
+                raise ToolError(str(exc)) from exc
+    else:
+        @functools.wraps(fn)
+        def tool(*args, **kwargs):
+            try:
+                return fn(*args, **kwargs)
+            except _SURFACED_ERRORS as exc:
+                raise ToolError(str(exc)) from exc
+    return tool
+
+
+class _HubServer(MCPServer):
+    """도구 등록(@mcp.tool · 스크립트 · 업로드 · 연합의 add_tool)마다 _surface_reasons 를 씌운다.
+
+    @mcp.tool 은 원래 함수를 돌려주므로 모듈의 이름(시험이 바로 부르는 함수)은 그대로다.
+    """
+
+    def add_tool(self, fn, *args, **kwargs):
+        super().add_tool(_surface_reasons(fn), *args, **kwargs)
+
+
+# 옛 세대(initialize — 게이트웨이 · 포털)와 2026-07-28 세대(요청마다 _meta)를 같은 자리에서 받는다.
+# 전송 인자는 생성자가 아니라 아래 streamable_http_app() 한 곳에 준다.
+mcp = _HubServer(name="aidatahub", instructions=_INSTRUCTIONS)
 
 
 # ===========================================================================
@@ -2167,8 +2205,15 @@ except Exception:  # pragma: no cover — Wave-6 P1 미구현 단계는 silent s
 
 
 # ---------------------------------------------------------------------------
-# Public ASGI app
+# Public ASGI app — 세션을 쥐지 않는다(stateless). main.py 가 /mcp 에 붙여 내부 경로는 '/'.
+# 포털 nginx · 게이트웨이 뒤라 Host 가 localhost 가 아닐 수 있어 DNS rebinding 막기를 끈다
+# (2.x 는 host 127.0.0.1 이면 기본으로 켠다). 요청 본문 상한은 2.x 기본(4 MiB — 넘으면 413)이다.
+# 1.x 는 상한이 없었다 — 올리려면 max_request_body_size= 를 준다.
 # ---------------------------------------------------------------------------
-app = mcp.streamable_http_app()
+app = mcp.streamable_http_app(
+    stateless_http=True,
+    streamable_http_path="/",
+    transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+)
 
 __all__ = ["mcp", "app"]

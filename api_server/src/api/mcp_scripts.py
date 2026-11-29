@@ -102,15 +102,16 @@ class ScriptManifest:
     annotations: dict[str, bool] = field(default_factory=dict)
 
 
-# 매니페스트 annotations 칸 → MCP 표지 이름. 빠진 칸의 기본값은 보수적으로 둔다 — 호스트에서 도는 셸
+# 매니페스트 annotations 칸 → MCP 표지 칸(SDK 2.x 이름 — 전송 줄에는 readOnlyHint 등 카멜로
+# 나간다). 빠진 칸의 기본값은 보수적으로 둔다 — 호스트에서 도는 셸
 # 스크립트는 컨테이너
 # 격리가 없어 무엇을 쓰고 어디에 닿는지 매니페스트가 말하지 않으면 모른다(모르는 도구를 읽기로
 # 표시하지 않는다).
 _ANNOTATION_KEYS = {
-    "read_only": ("readOnlyHint", False),
-    "destructive": ("destructiveHint", True),
-    "idempotent": ("idempotentHint", False),
-    "open_world": ("openWorldHint", True),
+    "read_only": ("read_only_hint", False),
+    "destructive": ("destructive_hint", True),
+    "idempotent": ("idempotent_hint", False),
+    "open_world": ("open_world_hint", True),
 }
 
 
@@ -121,8 +122,8 @@ def script_tool_annotations(manifest: ScriptManifest) -> ToolAnnotations:
     """
     vals = {hint: bool(manifest.annotations.get(key, default))
             for key, (hint, default) in _ANNOTATION_KEYS.items()}
-    if vals["readOnlyHint"]:
-        vals["destructiveHint"] = False
+    if vals["read_only_hint"]:
+        vals["destructive_hint"] = False
     return ToolAnnotations(**vals)
 
 

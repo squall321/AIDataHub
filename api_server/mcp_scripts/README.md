@@ -1,6 +1,6 @@
 # mcp_scripts/ — Shell script → MCP tool 동적 등록
 
-부팅 시 본 디렉토리의 ``*.mcp.yaml`` 매니페스트가 FastMCP 에 자동 등록된다.
+부팅 시 본 디렉토리의 ``*.mcp.yaml`` 매니페스트가 MCP 서버(SDK 2.x MCPServer)에 자동 등록된다.
 각 매니페스트가 1개의 MCP tool 이 되며, LLM 클라이언트(Claude Desktop / Cline /
 Cursor 등) 가 ``tools/list`` 로 발견 가능.
 

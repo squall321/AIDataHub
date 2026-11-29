@@ -28,38 +28,26 @@ from api.services import mcp_federation as fed
 
 # ---------------------------------------------------------------------------
 # Fake session — call_tool / list_tools 응답을 사전 정의
+# 응답은 진짜 SDK 2.x 결과 객체다 — 칸 이름(is_error · input_schema)이 1.x(isError · inputSchema)와
+# 달라, 옛 이름을 흉내 낸 가짜는 클라이언트 코드가 칸을 잘못 읽어도(조용히 None) 잡지 못한다.
 # ---------------------------------------------------------------------------
-class _FakeCallResult:
-    def __init__(self, payload: dict, is_error: bool = False) -> None:
-        self._payload = payload
-        self.isError = is_error
-
-    def model_dump(self, mode: str = "json") -> dict:
-        return {"isError": self.isError, **self._payload}
+from mcp.types import CallToolResult, ListToolsResult, TextContent, Tool  # noqa: E402
 
 
-class _FakeTool:
-    def __init__(self, name: str, description: str = "", schema: dict | None = None):
-        self.name = name
-        self.description = description
-        self.inputSchema = schema or {}
-
-
-class _FakeListToolsResult:
-    def __init__(self, tools: list[_FakeTool]) -> None:
-        self.tools = tools
+def _call_result(text: str, is_error: bool = False) -> CallToolResult:
+    return CallToolResult(content=[TextContent(type="text", text=text)], is_error=is_error)
 
 
 class _FakeSession:
     def __init__(
         self,
-        tools: list[_FakeTool] | None = None,
-        call_result: _FakeCallResult | None = None,
+        tools: list[Tool] | None = None,
+        call_result: CallToolResult | None = None,
         call_exc: Exception | None = None,
         call_delay: float = 0.0,
     ) -> None:
         self._tools = tools or []
-        self._call_result = call_result or _FakeCallResult({"content": [{"text": "ok"}]})
+        self._call_result = call_result or _call_result("ok")
         self._call_exc = call_exc
         self._call_delay = call_delay
         self.calls: list[tuple[str, dict | None]] = []
@@ -67,8 +55,8 @@ class _FakeSession:
     async def initialize(self) -> None:
         return None
 
-    async def list_tools(self) -> _FakeListToolsResult:
-        return _FakeListToolsResult(self._tools)
+    async def list_tools(self) -> ListToolsResult:
+        return ListToolsResult(tools=self._tools)
 
     async def call_tool(self, name: str, arguments=None, **_kw):
         self.calls.append((name, arguments))
@@ -205,7 +193,7 @@ async def test_dispatch_call_success(monkeypatch) -> None:
         last_health_status="ok",
     )
 
-    fake = _FakeSession(call_result=_FakeCallResult({"content": [{"text": "42"}]}))
+    fake = _FakeSession(call_result=_call_result("42"))
     monkeypatch.setattr(fed, "_open_session", _make_open_session_factory(fake))
 
     out = await fed.dispatch_call("analytics", "report", {"q": "hello"})
@@ -214,8 +202,44 @@ async def test_dispatch_call_success(monkeypatch) -> None:
     assert out["alias"] == "analytics"
     assert out["tool"] == "report"
     assert out["error_code"] is None
-    assert out["result"]["isError"] is False
+    # 결과는 전송 줄 꼴의 열쇠(isError · content)로 싣는다 — 2.x 칸 이름(is_error)이 아니다
+    assert out["result"]["isError"] is False and "is_error" not in out["result"]
+    assert [(c["type"], c["text"]) for c in out["result"]["content"]] == [("text", "42")]
     assert fake.calls == [("report", {"q": "hello"})]
+
+
+@pytest.mark.asyncio
+async def test_dispatch_call_upstream_is_error(monkeypatch) -> None:
+    """업스트림이 isError 결과를 내면 실패로 센다.
+
+    SDK 2.x 의 칸은 is_error 다(isError 를 읽으면 늘 거짓).
+    """
+    cfg = fed.UpstreamConfig(alias="analytics", transport="http", url="http://fake/mcp/")
+    fed._clients["analytics"] = fed._RegisteredUpstream(config=cfg)
+    fake = _FakeSession(call_result=_call_result("bad input", is_error=True))
+    monkeypatch.setattr(fed, "_open_session", _make_open_session_factory(fake))
+
+    out = await fed.dispatch_call("analytics", "report", {})
+
+    assert out["ok"] is False
+    assert out["error_code"] == fed.ERR_UPSTREAM_PROTOCOL
+    assert out["result"]["isError"] is True
+
+
+@pytest.mark.asyncio
+async def test_fetch_remote_tools_reads_input_schema(monkeypatch) -> None:
+    """목록의 인자 스키마를 싣는다.
+
+    SDK 2.x 의 칸은 input_schema 다(inputSchema 를 읽으면 늘 빈 {}).
+    """
+    schema = {"type": "object", "properties": {"q": {"type": "string"}}, "required": ["q"]}
+    fake = _FakeSession(tools=[Tool(name="report", description="d", input_schema=schema)])
+    monkeypatch.setattr(fed, "_open_session", _make_open_session_factory(fake))
+    cfg = fed.UpstreamConfig(alias="analytics", transport="http", url="http://fake/mcp/")
+
+    out = await fed._fetch_remote_tools(cfg)
+
+    assert out == [{"name": "report", "description": "d", "input_schema": schema}]
 
 
 # ===========================================================================

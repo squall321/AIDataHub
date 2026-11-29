@@ -30,12 +30,12 @@ from typing import Any
 
 import httpx
 
-# MCP SDK
+# MCP SDK(2.x — FastMCP 는 MCPServer 로 이름이 바뀌었다)
 try:
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.mcpserver import MCPServer
 except ImportError as exc:  # pragma: no cover
     raise ImportError(
-        "mcp 패키지가 필요합니다. `pip install 'mcp>=1.2.0'` 로 설치하세요."
+        "mcp 2.x 패키지가 필요합니다. `pip install 'mcp>=2.3,<3'` 로 설치하세요."
     ) from exc
 
 
@@ -54,9 +54,9 @@ logging.basicConfig(
 
 
 # ---------------------------------------------------------------------------
-# FastMCP 인스턴스
+# MCPServer 인스턴스
 # ---------------------------------------------------------------------------
-mcp = FastMCP("ai-data-hub")
+mcp = MCPServer("ai-data-hub")
 
 
 # ---------------------------------------------------------------------------
