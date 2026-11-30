@@ -446,7 +446,7 @@ def test_to_mcp_content_with_images() -> None:
     assert len(content) == 2
     assert content[0].type == "text"
     assert content[1].type == "image"
-    assert content[1].mimeType == "image/png"
+    assert content[1].mime_type == "image/png"          # SDK 2.x 칸 이름(전송 줄은 mimeType)
 
 
 def test_to_mcp_content_without_images_returns_dict() -> None:

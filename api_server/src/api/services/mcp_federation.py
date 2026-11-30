@@ -30,7 +30,6 @@ import os
 import re
 import time
 from dataclasses import dataclass, field
-from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -138,7 +137,7 @@ def _collect_existing_tool_names(mcp: Any) -> set[str]:
     if mcp is None:
         return names
     try:
-        # FastMCP._tool_manager._tools: dict[name, Tool]
+        # MCPServer._tool_manager._tools: dict[name, Tool] (SDK 2.x 도 같은 자리)
         tm = getattr(mcp, "_tool_manager", None)
         if tm is not None:
             inner = getattr(tm, "_tools", None)
@@ -348,21 +347,26 @@ async def _open_session(cfg: UpstreamConfig, timeout: float):
 
     from contextlib import asynccontextmanager
 
+    import httpx2
     from mcp import ClientSession
-    from mcp.client.streamable_http import streamablehttp_client
+    from mcp.client.streamable_http import streamable_http_client
 
     headers = _build_auth_headers(cfg)
 
     @asynccontextmanager
     async def _ctx():
-        async with streamablehttp_client(
-            cfg.url,
-            headers=headers or None,
-            timeout=timedelta(seconds=timeout),
-        ) as (read, write, _get_sid):
-            async with ClientSession(read, write) as session:
-                await session.initialize()
-                yield session
+        # SDK 2.x 전송은 httpx2.AsyncClient 만 받는다(httpx 를 주면 망가진다). 한도는 1.x 의
+        # streamablehttp_client(timeout, sse_read_timeout 기본 300초)와 같은 뜻 — 보통 일 timeout ·
+        # 응답 침묵 300초. 세대는 옛 initialize 로 맞춘다 — 1.x 업스트림도 받고, 2.x 서버는 두
+        # 세대를 다 받는다. 2.x 는 같은 출처의 넘김(redirect)만 따른다(1.x 는 모두 따랐다).
+        async with (
+            httpx2.AsyncClient(headers=headers or None,
+                               timeout=httpx2.Timeout(timeout, read=300.0)) as hc,
+            streamable_http_client(cfg.url, http_client=hc) as (read, write),
+            ClientSession(read, write) as session,
+        ):
+            await session.initialize()
+            yield session
 
     return _ctx()
 
@@ -401,7 +405,7 @@ async def _fetch_remote_tools(cfg: UpstreamConfig) -> list[dict[str, Any]]:
             {
                 "name": t.name,
                 "description": t.description or "",
-                "input_schema": getattr(t, "inputSchema", None) or {},
+                "input_schema": t.input_schema or {},   # SDK 2.x 칸 이름(전송 줄은 inputSchema)
             }
         )
     return out
@@ -519,12 +523,13 @@ async def dispatch_call(
                 ),
                 timeout=timeout,
             )
-        # CallToolResult → dict 직렬화 (model_dump 사용)
+        # CallToolResult → dict 직렬화. by_alias — 열쇠를 전송 줄 꼴(isError · structuredContent)로
+        # 둔다(SDK 2.x 의 칸 이름은 스네이크라 그냥 덤프하면 is_error 로 나간다).
         if hasattr(call_result, "model_dump"):
-            result_payload = call_result.model_dump(mode="json")
+            result_payload = call_result.model_dump(mode="json", by_alias=True)
         else:
             result_payload = {"raw": str(call_result)}
-        if getattr(call_result, "isError", False):
+        if getattr(call_result, "is_error", False):
             status = "upstream_error"
             error_code = ERR_UPSTREAM_PROTOCOL
     except asyncio.TimeoutError:

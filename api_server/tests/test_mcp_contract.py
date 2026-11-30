@@ -2,7 +2,7 @@
 """HWAXPortal docs/mcp-modernize 공통 계약(C1 · C2 · C3 · C4 · C6 · C9)을
 이 허브의 MCP 도구가 지키는지.
 
-FastMCP 의 list_tools 결과(클라이언트가 받는 꼴 그대로 — 카멜 이름 · null 뺌)를
+MCPServer 의 list_tools 결과(클라이언트가 받는 꼴 그대로 — 카멜 이름 · null 뺌)를
 별 프로세스에서 뽑아 본다. 별 프로세스인 까닭 — mcp_runtime 을 import 하면 업로드 ·
 연합 도구 등록이 DB 를 읽는다. 둘을 끄고 DB 주소를 닿지 않는 곳으로 두어 이 시험이
 어떤 DB 에도 닿지 않게 한다(test_record_query_svc 의 설명문 시험과 같은 방식).
@@ -271,7 +271,7 @@ def test_every_arg_described(probe):
 
 def test_every_tool_has_hints(probe):
     """C6 — 모든 도구에 네 표지가 참 · 거짓으로. 직렬화한 꼴에 카멜 이름으로 나가야 한다
-    (SDK 1.x 는 read_only_hint= 같은 스네이크 이름을 모르는 칸으로 붙여 표지가 비어 나간다)."""
+    (SDK 2.x 의 칸 이름은 스네이크다 — 덤프에 by_alias 가 빠지면 read_only_hint 로 나간다)."""
     for t in probe["tools"]:
         ann = t.get("annotations") or {}
         for k in ("readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"):
@@ -359,7 +359,7 @@ def test_script_hint_defaults_are_conservative(tmp_path):
         "annotations:\n  read_only: true\n  destructive: true\n")
     got = {m.name: script_tool_annotations(m) for m in load_manifests(tmp_path)}
     assert set(got) == {"plain", "ro"}                       # typo 는 실려지지 않는다
-    p = got["plain"]
-    hints = (p.readOnlyHint, p.destructiveHint, p.idempotentHint, p.openWorldHint)
+    p = got["plain"]                                         # SDK 2.x 칸 이름(전송 줄은 카멜)
+    hints = (p.read_only_hint, p.destructive_hint, p.idempotent_hint, p.open_world_hint)
     assert hints == (False, True, False, True)
-    assert (got["ro"].readOnlyHint, got["ro"].destructiveHint) == (True, False)
+    assert (got["ro"].read_only_hint, got["ro"].destructive_hint) == (True, False)

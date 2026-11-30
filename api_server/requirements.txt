@@ -42,8 +42,10 @@ pypdf>=4.0.0
 # pdf2image>=1.16.3
 # Pillow>=10.0.0
 
-# MCP server (Model Context Protocol)
-mcp>=1.2.0
+# MCP server (Model Context Protocol) — SDK 2.x(MCPServer · 옛 initialize 와 2026-07-28 두 세대).
+# 위 끝을 막는다 — 3.x 가 나와 기동마다 도는 pip install 이 올려 버리지 않게(1.x 때 >=1.2.0 이 2.x 를 받을 뻔했다).
+# 2.x 는 httpx2 · mcp-types 를 함께 깐다(연합 클라이언트가 httpx2 를 쓴다).
+mcp>=2.3,<3
 
 # Observability (pure Python — cross-platform)
 prometheus-client>=0.20.0

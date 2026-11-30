@@ -280,12 +280,12 @@ def test_bad_as_of_message_says_why_when_the_date_is_impossible():
 async def test_mcp_tool_offers_optional_as_of_and_reports_bad_input(monkeypatch):
     """게이트웨이 · 에이전트 서버가 지나는 길 — 도구 목록의 인자, 그리고 틀린 값은 도구
     오류의 글로 간다."""
-    from mcp.server.fastmcp.exceptions import ToolError
+    from mcp.server.mcpserver.exceptions import ToolError
 
     from api import mcp_runtime
 
     tools = {t.name: t for t in await mcp_runtime.mcp.list_tools()}
-    schema = tools["agent_search"].inputSchema
+    schema = tools["agent_search"].input_schema      # SDK 2.x 칸 이름(전송 줄은 inputSchema)
     assert "as_of" in schema["properties"] and "as_of" not in schema.get("required", [])
     assert '"string"' in json.dumps(schema["properties"]["as_of"])
     assert "as_of" in (tools["agent_search"].description or "")
@@ -320,7 +320,7 @@ async def test_mcp_tool_offers_optional_as_of_and_reports_bad_input(monkeypatch)
      r"agent_searchArguments\s+as_of_undated\s+Input should be 'keep' or 'exclude'"),
 ])
 async def test_mcp_layer_never_turns_bad_input_into_no_filter(monkeypatch, args, why):
-    from mcp.server.fastmcp.exceptions import ToolError
+    from mcp.server.mcpserver.exceptions import ToolError
 
     from api import mcp_runtime
 

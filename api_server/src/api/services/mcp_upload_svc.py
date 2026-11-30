@@ -1008,7 +1008,7 @@ def _to_mcp_content(result: dict[str, Any]) -> Any:
         content.append(ImageContent(
             type="image",
             data=img["data"],
-            mimeType=img["mime"],
+            mime_type=img["mime"],      # SDK 2.x 칸 이름 — 전송 줄에는 mimeType
         ))
     return content
 
@@ -1353,10 +1353,10 @@ def upload_tool_annotations(manifest: UploadManifest) -> ToolAnnotations:
 
     persist = bool(manifest.persist_output.enabled)
     return ToolAnnotations(
-        readOnlyHint=not persist,
-        destructiveHint=False,          # 넣거나(같은 dedup 키면) 고칠 뿐 지우지 않는다
-        idempotentHint=(not persist) or bool(manifest.persist_output.dedup_key),
-        openWorldHint=_capability_net(manifest),
+        read_only_hint=not persist,
+        destructive_hint=False,          # 넣거나(같은 dedup 키면) 고칠 뿐 지우지 않는다
+        idempotent_hint=(not persist) or bool(manifest.persist_output.dedup_key),
+        open_world_hint=_capability_net(manifest),
     )
 
 
