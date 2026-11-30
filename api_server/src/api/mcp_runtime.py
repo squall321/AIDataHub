@@ -2207,13 +2207,25 @@ except Exception:  # pragma: no cover — Wave-6 P1 미구현 단계는 silent s
 # ---------------------------------------------------------------------------
 # Public ASGI app — 세션을 쥐지 않는다(stateless). main.py 가 /mcp 에 붙여 내부 경로는 '/'.
 # 포털 nginx · 게이트웨이 뒤라 Host 가 localhost 가 아닐 수 있어 DNS rebinding 막기를 끈다
-# (2.x 는 host 127.0.0.1 이면 기본으로 켠다). 요청 본문 상한은 2.x 기본(4 MiB — 넘으면 413)이다.
-# 1.x 는 상한이 없었다 — 올리려면 max_request_body_size= 를 준다.
+# (2.x 는 host 127.0.0.1 이면 기본으로 켠다). 요청 본문 상한 — 2.x 기본은 4 MiB(넘으면 413)이고 1.x 는 상한이 없었다. 큰 import_record 가
+# 게이트웨이(GATEWAY_MAX_REQUEST_BODY 기본 128 MiB)를 지나 여기서 막히지 않게 같은 기본을 둔다(AIDH_MCP_MAX_REQUEST_BODY 로 바꾼다).
 # ---------------------------------------------------------------------------
+
+def _max_request_body(name: str) -> int:
+    """받는 MCP 요청 본문 상한(바이트) — SDK 2.x 기본은 4 MiB(넘으면 413), 1.x 는 상한이 없었다. 게이트웨이(GATEWAY_MAX_REQUEST_BODY)와 같은
+    기본 128 MiB 를 둔다 — 게이트웨이를 지난 큰 호출이 앱에서 막히지 않게. 숫자가 아니거나 0 이하면 기본값."""
+    try:
+        v = int(os.environ.get(name) or 0)
+    except ValueError:
+        v = 0
+    return v if v > 0 else 128 * 1024 * 1024
+
+
 app = mcp.streamable_http_app(
     stateless_http=True,
     streamable_http_path="/",
     transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False),
+    max_request_body_size=_max_request_body("AIDH_MCP_MAX_REQUEST_BODY"),
 )
 
 __all__ = ["mcp", "app"]

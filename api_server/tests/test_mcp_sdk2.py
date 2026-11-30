@@ -268,3 +268,13 @@ async def test_연합_클라이언트가_진짜_2x_서버에서_목록과_결과
         assert "nope" in bad["result"]["content"][0]["text"]
     finally:
         fed.reset_clients_for_test()
+
+
+def test_큰_요청_본문도_4MiB_에서_413_으로_막지_않는다(client):
+    """SDK 2.x 기본 상한(4 MiB — 넘으면 413)을 1.x 처럼 넉넉히 연다(기본 128 MiB · AIDH_MCP_MAX_REQUEST_BODY) — 큰 import_record 가 게이트웨이를
+    지나 여기서 막히지 않게."""
+    from api import mcp_runtime
+
+    big = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {"_pad": "x" * (5 * 1024 * 1024)}}
+    assert client.post("/", json=big, headers=HDR).status_code != 413
+    assert mcp_runtime._max_request_body("없는_손잡이_이름") == 128 * 1024 * 1024
