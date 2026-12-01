@@ -333,3 +333,40 @@ def test_register_all_upstreams_no_config(monkeypatch) -> None:
 
     out = fed.register_all_upstreams(mcp=None)
     assert out == []
+
+
+# ---------------------------------------------------------------------------
+# 업스트림 답의 SSE 한 사건 상한 — SDK 2.x 기본 1 MiB 를 게이트웨이와 같은 128 MiB 로 연다(HWAXPortal docs/ste-stepforge-1117 SS-13)
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("env,want", [
+    (None, 128 * 1024 * 1024),          # 기본 — 1 MiB 를 넘는 옛 세대 결과가 끊기지 않는다
+    ("5000000", 5_000_000),              # 손잡이 GATEWAY_BACKEND_MAX_EVENT_BYTES
+    ("0", 128 * 1024 * 1024),            # 0 이하는 '끔' 이 아니라 기본값
+    ("abc", 128 * 1024 * 1024),          # 숫자가 아니면 기본값
+])
+def test_open_session_은_사건_상한을_SDK_기본_1MiB_보다_크게_넘긴다(monkeypatch, env, want) -> None:
+    import mcp.client.streamable_http as sh
+
+    if env is None:
+        monkeypatch.delenv("GATEWAY_BACKEND_MAX_EVENT_BYTES", raising=False)
+    else:
+        monkeypatch.setenv("GATEWAY_BACKEND_MAX_EVENT_BYTES", env)
+    seen: dict = {}
+
+    @asynccontextmanager
+    async def fake_client(url, **kw):
+        seen.update(kw)
+        raise RuntimeError("여기서 멈춘다 — 넘긴 인자만 본다")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(sh, "streamable_http_client", fake_client)
+    cfg = fed.UpstreamConfig(alias="analytics", transport="http", url="http://fake/mcp/")
+
+    async def go():
+        async with await fed._open_session(cfg, timeout=1.0):
+            pass  # pragma: no cover
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(go())
+    assert seen.get("max_sse_event_size") == want
+    assert want > sh.DEFAULT_MAX_SSE_EVENT_SIZE or env == "5000000"

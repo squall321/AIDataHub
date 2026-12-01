@@ -43,6 +43,15 @@ ALIAS_RE = re.compile(r"^[a-z][a-z0-9_]{1,30}$")
 NAMESPACE_SEP = "__"
 DEFAULT_CALL_TIMEOUT = 60.0          # 단일 호출 read timeout (sec)
 DEFAULT_INIT_TIMEOUT = 10.0          # initialize + list_tools timeout (sec)
+# 업스트림 답의 SSE 한 사건 상한 — SDK 2.x 클라이언트 기본은 1 MiB 라(1.x 는 상한 없음) 옛 세대(initialize — SSE 로 답하는 1.x 앱)의
+# 1 MiB 넘는 결과가 SSEError 로 끊긴다. 게이트웨이와 같은 손잡이 이름 · 기본값(128 MiB — HWAXMcpGateway GATEWAY_BACKEND_MAX_EVENT_BYTES ·
+# HWAXPortal docs/ste-stepforge-1117 SS-13). 0 이하 · 숫자가 아니면 기본값.
+def _max_event_bytes() -> int:
+    try:
+        v = int(os.environ.get("GATEWAY_BACKEND_MAX_EVENT_BYTES") or 0)
+    except ValueError:
+        v = 0
+    return v if v > 0 else 128 * 1024 * 1024
 
 # AIDataHub 자체 (built-in) 도구 이름 — federation tool 과 충돌 검사 시 사용.
 # 동적 확장될 수 있으므로 실시간 검사는 ``_collect_existing_tool_names(mcp)`` 가 수행.
@@ -362,7 +371,7 @@ async def _open_session(cfg: UpstreamConfig, timeout: float):
         async with (
             httpx2.AsyncClient(headers=headers or None,
                                timeout=httpx2.Timeout(timeout, read=300.0)) as hc,
-            streamable_http_client(cfg.url, http_client=hc) as (read, write),
+            streamable_http_client(cfg.url, http_client=hc, max_sse_event_size=_max_event_bytes()) as (read, write),
             ClientSession(read, write) as session,
         ):
             await session.initialize()
